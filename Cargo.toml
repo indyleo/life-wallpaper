@@ -1,7 +1,7 @@
 [package]
 name = "life-wallpaper"
 version = "1.4.3"
-edition = "2024"
+edition = "2021"
 default-run = "life-wallpaper"
 description = "Conway's Game of Life as a native Wayland wallpaper (wlr-layer-shell, wl_shm)"
 
