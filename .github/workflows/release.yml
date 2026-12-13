@@ -1,4 +1,4 @@
-name: Auto Tag & Release
+name: Build and Release
 
 on:
   push:
@@ -14,29 +14,68 @@ concurrency:
 
 jobs:
   release:
+    name: Build Linux Binary and Release
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      # Read the version from Cargo.toml and check whether it was already released
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Read version from Cargo.toml
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+
+          VERSION=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[0].version')
+
           TAG="v$VERSION"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "$TAG is already released, nothing to do"
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Creates the tag (on this commit) and the release
+      - name: Build release binaries
+        if: steps.version.outputs.release == 'true'
+        run: cargo build --release --bins
+
+      - name: Package release files
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          PACKAGE="life-wallpaper-${VERSION}"
+
+          mkdir -p "dist/${PACKAGE}/config_example"
+          mkdir -p "dist/${PACKAGE}/man"
+
+          cp target/release/life-wallpaper "dist/${PACKAGE}/"
+
+          # Include the control utility if the project builds it.
+          if [ -f target/release/life-wallpaper-ctl ]; then
+            cp target/release/life-wallpaper-ctl "dist/${PACKAGE}/"
+          fi
+
+          cp README.md LICENSE "dist/${PACKAGE}/"
+          cp -a config_example/. "dist/${PACKAGE}/config_example/"
+          cp man/life-wallpaper.1 "dist/${PACKAGE}/man/"
+
+          tar -czf \
+            "dist/${PACKAGE}-x86_64-unknown-linux-gnu.tar.gz" \
+            -C dist "$PACKAGE"
+
       - name: Create GitHub Release
         if: steps.version.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
@@ -44,4 +83,5 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
+          files: dist/*.tar.gz
           prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
